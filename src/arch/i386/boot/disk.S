@@ -7,10 +7,14 @@
 * LGOS x86 boot disk asm
 */
 
-#define INTDISK         0x13
-#define GETSTAT         0x01
-#define READSEC         0x02
-#define GETPRM          0x08
+#define INTDISK         0x13    /**< Disk BIOS interupt */
+
+#define RESET           0x00    /**< Reset disk system */
+#define GETSTAT         0x01    /**< Get status of last operation */
+#define READSEC         0x02    /**< Read sector(s) into memory */
+#define GETPRM          0x08    /**< Get drive parameters */
+
+#define RETRIES         5       /* this many times retry on error */
 
 .section .text
 
@@ -24,21 +28,24 @@
 * \par Modified registers
 * \modregs{AX, BL, \a BH, CL, DX, \a SI, DI, flags, memory}
 *
+* \todo fixed chs values on floppy
 #void initdisk(byte DL) { }
 */
 .globl initdisk
 initdisk:
         movb    %dl, drive
+        testb   $0x80, %dl      /* HDD? */
+        jz      1f              /* no, using fixed CHS values */
         movb    $GETPRM, %ah
-        pushw   %ds             // BIOS bug
+        pushw   %ds             /* BIOS bug */
         pushw   %es
         int     $INTDISK
-        sti                     // BIOS bug
+        sti                     /* BIOS bug */
         popw    %es
-        popw    %ds             // BIOS bug
+        popw    %ds             /* BIOS bug */
         jc      diskerr
 
-        movb    drive, %dl      // BIOS bug
+        movb    drive, %dl      /* BIOS bug */
         movb    $GETSTAT, %ah
         int     $INTDISK
         jc      diskerr
@@ -59,7 +66,33 @@ initdisk:
         incw    %ax
         movw    %ax, nheads
 
-        ret
+1:      ret
+
+/** \brief disk error
+*
+* \details prints an error message and halts computer with \ref die
+*
+* \par Modified registers
+* \modregs{\a AX, \a BH, \a SI, \a flags, \a memory}
+*
+#void diskerr() { }
+*/
+diskerr:
+        movw    $dskerr, %si
+        jmp     die
+
+/** \brief geom error
+*
+* \details prints an error message and halts computer with \ref die
+*
+* \par Modified registers
+* \modregs{\a AX, \a BH, \a SI, \a flags, \a memory}
+*
+#void geomerr() { }
+*/
+geomerr:
+        movw    $geoerr, %si
+        jmp     die
 
 /** \brief read sectors
 *
@@ -70,87 +103,72 @@ initdisk:
 * \param[in] BX segment address of memory to read
 *
 * \par Modified registers
-* \todo modified registers
+* \modregs{AX, BX, CX, DX, SI, DI, flags, memory}
+todo modified registers
 *
 #void readsec(lba_h DX, lba_l AX, seg BX) { }
 */
 .globl readsec
 readsec:
-/* sec: 6 bits, lba % nsecs + 1
-   heads: 4 bits, lba / nsecs % nheads
-   cyl: 10 bits, lba / nsecs / nheads */
-        pushw   %ax
-        xorw    %ax, %ax
-        xchgw   %ax, %dx
-        divw    nsecs           /* hi word */
-        movw    %ax, %di        /* result hi word */
-        popw    %ax             /* DX = hi word remainder, AX = lo word */
-        divw    nsecs
-        incw    %dx
-        movw    %dx, %si        /* SI = sector number */
+        movw    %bx, %di        /* save segment address */
 
-        pushw   %ax
-        xorw    %dx, %dx
-        movw    %di, %ax        /* DX = 0, AX = result hi word */
-        divw    nheads
-        andw    %dx, %dx        /* hi word = 0 ? */
+        movw    nsecs, %bx
+        call    div32_16
+        incw    %bx
+        pushw   %bx             /* save sector number */
+
+        movw    nheads, %bx
+        call    div32_16
+        cmpw    %dx, %dx        /* hi word = 0 ? */
         jnz     geomerr
-        popw    %ax             /* DX = 0, AX = result lo word */
-        divw    nheads
-        movb    %dl, %dh        /* head number */
-        movb    drive, %dl      /* BIOS disk ID */
-
         cmpw    ncyls, %ax      /* cyl number */
         jae     geomerr
 
+        movb    %bl, %dh        /* head number */
+        movb    drive, %dl      /* BIOS disk ID */
+
+        popw    %bx             /* sector number */
         xchgb   %ah, %al
         movb    $6, %cl
         shlb    %cl, %al
-        orw     %si, %ax
+        orb     %bl, %al
         xchgw   %ax, %cx
 
         movw    $READSEC << 8 | 1, %ax
-        movw    %bx, %es
         xorw    %bx, %bx
 
-        pushw   %ax
+        movw    $RETRIES + 1, %si  /* error counter */
+1:      pushw   %ax
+        pushw   %es
+        movw    %di, %es
         stc                     /* BIOS bug */
         int     $INTDISK
         sti                     /* BIOS bug */
+        popw    %es
         popw    %ax
 
         jnc     2f
 
-        cli         ///
-1:      hlt         ///
-        jmp     1b  ///
-        /** \todo error handling */
+
+        testb   $0x80, %dl      /* retry only on FDD */
+        jnz     diskerr
+
+        decw    %si             /* error counter */
+        jz      diskerr
+
+        pushw   %ax
+        movb    $RESET, %ah     /* disk reset */
+        int     $INTDISK
+        popw    %ax
+        jc      diskerr
+
+        jmp     1b
 
 2:      ret
 
-
-/** \brief disk error
-*
-* \details prints an error message and halts computer with \ref die
-*
-* \param[in] str pointer to error message
-*
-* \par Modified registers
-* \modregs{\a AX, \a BH, \a SI, \a flags, \a memory}
-*
-#void diskerr(byte* str) { }
-*/
-diskerr:
-        movw    $dskerr, %si
-        jmp     die
-
-geomerr:
-        movw    $geoerr, %si
-        jmp     die
-
 .section .data
 dskerr: .asciz "Disk error.\r\n"        /**< Disk error message text */
-geoerr: .asciz "Geo error.\r\n"         /**< Disk geo error message text */
+geoerr: .asciz "Geom error.\r\n"        /**< Disk geom error message text */
 
 ncyls:  .word 0         /**< number of cylinders */
 nheads: .word 0         /**< number of heads */
@@ -164,5 +182,5 @@ drive:  .byte 0         /**< BIOS disk ID \n
         0x01 | floppy B:
         ... | ...
         0x80 | hard disk C:
-        0x081 | hard disk D:
+        0x81 | hard disk D:
         ... | ... */

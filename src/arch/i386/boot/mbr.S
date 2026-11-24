@@ -7,6 +7,8 @@
 * LGOS x86 boot mbr asm
 */
 
+#define BIOSSEG 0x7c0
+
 #define MBRCOUNT        4
 #define MBRBOOT         0x80
 
@@ -34,10 +36,10 @@
 */
 .globl main
 main:
-        call    getbootsec
-        movw    $0x07c0, %bx    /** \todo define for BIOS segment */
-        call    readsec
-        ljmp    $0x07c0, $0     /** \todo define for BIOS segment */
+        call    getbootsec              /* get boot sector LBA in DX:AX */
+        movw    $BIOSSEG, %bx           /* segment address to read */
+        call    readsec                 /* read boot sector to 0x7c0:0x0000 */
+        ljmp    $0, $BIOSSEG << 4       /* jump to boot sector */
 
 
 // ----------------------------------------------------------

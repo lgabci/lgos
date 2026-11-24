@@ -6,33 +6,63 @@ endif()
 
 set(sector_size 512)
 
-set(img_hdd_ext2 "hdd_ext2.img")
-set(img_hdd_fat "hdd_fat.img")
+set(img_hd_ext2 "hd_ext2.img")
+set(img_hd_fat "hd_fat.img")
+set(img_fd_ext2 "fd_ext2.img")
+set(img_fd_fat "fd_fat.img")
 
 add_custom_command(
-  OUTPUT ${img_hdd_ext2}
+  OUTPUT ${img_hd_ext2}
   COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/mkimg.sh"
-  ${img_hdd_ext2} Ext2 $<TARGET_FILE:mbr.elf> $<TARGET_FILE:ext2.elf>
+  ${img_hd_ext2} Ext2 $<TARGET_FILE:mbr.elf> $<TARGET_FILE:ext2.elf>
   DEPENDS mkimg.sh mbr.elf ext2.elf
-  COMMENT "Create HDD Ext2 image file ..."
+  COMMENT "Creating HD Ext2 image file ..."
 )
 
 add_custom_command(
-  OUTPUT ${img_hdd_fat}
+  OUTPUT ${img_hd_fat}
   COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/mkimg.sh"
-  ${img_hdd_fat} FAT $<TARGET_FILE:mbr.elf> $<TARGET_FILE:fat.elf>
+  ${img_hd_fat} FAT $<TARGET_FILE:mbr.elf> $<TARGET_FILE:fat.elf>
   DEPENDS mkimg.sh mbr.elf fat.elf
-  COMMENT "Create HDD FAT image file ..."
+  COMMENT "Creating HD FAT image file ..."
 )
 
-add_custom_target(emu_hd_ext2 ALL
-  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/emu.sh" "hd" ${img_hdd_ext2}
-  DEPENDS ${img_hdd_ext2}
-  COMMENT "Running emulator on HDD Ext2 image ..."
+add_custom_command(
+  OUTPUT ${img_fd_ext2}
+  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/mkimg.sh"
+  ${img_fd_ext2} Ext2 '' $<TARGET_FILE:ext2.elf>
+  DEPENDS mkimg.sh ext2.elf
+  COMMENT "Creating FD Ext2 image file ..."
+)
+
+add_custom_command(
+  OUTPUT ${img_fd_fat}
+  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/mkimg.sh"
+  ${img_fd_fat} FAT '' $<TARGET_FILE:fat.elf>
+  DEPENDS mkimg.sh fat.elf
+  COMMENT "Creating FD FAT image file ..."
+)
+
+add_custom_target(emu_hd_ext2
+  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/emu.sh" "hd" ${img_hd_ext2}
+  DEPENDS ${img_hd_ext2}
+  COMMENT "Running emulator on HD Ext2 image ..."
 )
 
 add_custom_target(emu_hd_fat
-  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/emu.sh" "hd" ${img_hdd_fat}
-  DEPENDS ${img_hdd_fat}
-  COMMENT "Running emulator on HDD FAT image ..."
+  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/emu.sh" "hd" ${img_hd_fat}
+  DEPENDS ${img_hd_fat}
+  COMMENT "Running emulator on HD FAT image ..."
+)
+
+add_custom_target(emu_fd_ext2
+  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/emu.sh" "fd" ${img_fd_ext2}
+  DEPENDS ${img_fd_ext2}
+  COMMENT "Running emulator on FD Ext2 image ..."
+)
+
+add_custom_target(emu_fd_fat
+  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/emu.sh" "fd" ${img_fd_fat}
+  DEPENDS ${img_fd_fat}
+  COMMENT "Running emulator on FD FAT image ..."
 )

@@ -9,7 +9,7 @@ set -eu
 die () {
   msg="$1"
 
-  echo "$msg" >&2
+  echo "$basename: $msg" >&2
   exit 1
 }
 
@@ -40,11 +40,19 @@ case "$parttype" in
     ;;
 esac
 
-imgsize=104857600    # image size in bytes, 100 MB
-partstart=2048       # partition start in sectors
-partsize=20480       # partition size in sectors
-
 secsize=512
+
+if [ -n "$mbrelf" ]; then
+  imgtype="hd"
+  imgsize=104857600    # image size in bytes, 100 MB
+  partstart=2048       # partition start in sectors
+  partsize=20480       # partition size in sectors
+else
+  imgtype="fd"
+  imgsize=1474560      # image size in bytes, 1.44 MB
+  partstart=0
+  partsize=$((imgsize / secsize))
+fi
 
 # copy ELF file into a file
 # args:
@@ -61,7 +69,7 @@ copyelf () {
           if ($2 ~ /^[0-9]+$/ && $4 == "PROGBITS") {
             print $5 " " $6 " " $7
           }
-       }'
+        }'
 
   x86_64-elf-readelf -SW "$elffile" | \
     awk -F "$fieldsep" -- "$prog" | \
@@ -84,25 +92,116 @@ findprog() {
   echo "$prog"
 }
 
+# get symbol address from ELF file
+# args:
+#  1. ELF file
+#  2. symbol name
+# output: symbol address and lenght
+getsymaddr () {
+  elffile="$1"
+  symname="$2"
+
+  fieldsep='[: \t]+'
+  prog='{
+          if ($2 ~ /^[0-9]+$/ && $9 == "'"$symname"'") {
+            print $3 " " $8
+            out = 1
+          }
+        }'
+
+  out=$(x86_64-elf-readelf -sW "$elffile" |
+          awk -F "$fieldsep" -- "$prog")
+  if [ -z "$out" ] ; then
+    die "Symbol \"$symname\" not found in file \"$elffile\"."
+  fi
+
+  echo "$out" |
+    while read -r a b; do
+      echo "$((0x$a))" "$b"
+    done
+}
+
+# set value in a file
+# args:
+#  1. file
+#  2. byte address to write
+#  3. size in bytes
+#  4. value
+setfilevalue () {
+  file="$1"
+  addr="$2"
+  size="$3"
+  value="$4"
+
+  origvalue="$value"
+  i=0
+  out=""
+  while ([ $i -lt $size ]); do
+    out="$out\\$(printf '%o' $((value % 256)))"
+    value=$((value / 256))
+    i=$((i + 1))
+  done
+  if [ $value -gt 0 ]; then
+    die "value $origvalue is too big to fit into $size bytes."
+  fi
+
+  printf "$out" |
+    dd of="$file" bs=1 seek="$addr" conv=notrunc status=none
+}
+
+# set symbol address from ELF file in image file
+# args:
+#  1. ELF file
+#  2. symbol name
+#  3. value
+#  4. image file
+#  5. binary offset in image file
+setsymaddr () {
+  elffile="$1"
+  symname="$2"
+  value="$3"
+  imgfile="$4"
+  offset="$5"
+
+  addrlen=$(getsymaddr "$elffile" "$symname")
+  addr=$(echo "$addrlen" | awk '{print $1}')
+  len=$(echo "$addrlen" | awk '{print $2}')
+  setfilevalue "$imgfile" $((addr + offset)) "$len" "$value"
+}
+
 # main part of script ---------------------------------------------------------
+rm -f "$imgfile"
 truncate -s "$imgsize" "$imgfile"
 
-sfdisk=$(findprog sfdisk)
-echo "$partstart,$partsize,$ptype,*" |
-  "$sfdisk" -q --sector-size 512 -X dos "$imgfile"
+if [ "$imgtype" = hd ]; then
+  sfdisk=$(findprog sfdisk)
+  echo "$partstart,$partsize,$ptype,*" |
+    "$sfdisk" -q --sector-size 512 -X dos "$imgfile"
+fi
 
-case "$parttype" in
-  "Ext2"|"ext2")
-    mkfs_ext2=$(findprog mkfs.ext2)
-    "$mkfs_ext2" -E offset=$((partstart * secsize)) -q "$imgfile" \
-                 $((partsize * secsize / 1024))k
-    ;;
-  "FAT"|"fat")
-    mkfs_fat=$(findprog mkfs.vfat)
-    "$mkfs_fat" -v --offset "$partstart" "$imgfile" \
-                $((partsize * secsize / 1024))
-    ;;
-esac
+if [ "$imgtype" = hd ]; then
+  case "$parttype" in
+    "Ext2"|"ext2")
+      mkfs_ext2=$(findprog mkfs.ext2)
+      "$mkfs_ext2" -E offset=$((partstart * secsize)) -q "$imgfile" \
+                   $((partsize * secsize / 1024))k
+      ;;
+    "FAT"|"fat")
+      mkfs_fat=$(findprog mkfs.vfat)
+      "$mkfs_fat" -v --offset "$partstart" "$imgfile" \
+                  $((partsize * secsize / 1024))
+      ;;
+  esac
+fi
 
-copyelf "$imgfile" "$mbrelf" 0
+if [ "$imgtype" = hd ]; then
+  copyelf "$imgfile" "$mbrelf" 0
+fi
+
 copyelf "$imgfile" "$bootelf" $((partstart * secsize))
+
+if [ "$imgtype" = fd ]; then
+  setsymaddr "$bootelf" ncyls 80 "$imgfile" $((partstart * secsize))
+  setsymaddr "$bootelf" nheads 2 "$imgfile" $((partstart * secsize))
+  setsymaddr "$bootelf" nsecs 18 "$imgfile" $((partstart * secsize))
+fi
