@@ -14,25 +14,29 @@ die () {
 }
 
 basename=$(basename "$0")
-if [ "$#" -ne 4 ]; then
-  die "$basename: make emulator disk image
+if [ "$#" -ne 5 ]; then
+  die "$basename: bad argument list
 args:
   imgfile:   file to write ELF into
   part type: FAT/Ext2
   mbrelf:    MBR ELF file, only for HDD image
-  bootelf:   boot ELF file"
+  bootelf:   boot ELF file
+  ldrbin:    loader BIN file"
 fi
 
 imgfile="$1"
 parttype="$2"
 mbrelf="$3"
 bootelf="$4"
+ldrbin="$5"
 
 case "$parttype" in
   "FAT"|"fat")
+    parttype="fat"
     ptype="0c"
     ;;
   "Ext2"|"ext2")
+    parttype="ext2"
     ptype="83"
     ;;
   *)
@@ -53,6 +57,8 @@ else
   partstart=0
   partsize=$((imgsize / secsize))
 fi
+
+ldrpath="/boot/loader"
 
 # copy ELF file into a file
 # args:
@@ -181,14 +187,14 @@ fi
 
 if [ "$imgtype" = hd ]; then
   case "$parttype" in
-    "Ext2"|"ext2")
+    "ext2")
       mkfs_ext2=$(findprog mkfs.ext2)
       "$mkfs_ext2" -E offset=$((partstart * secsize)) -q "$imgfile" \
                    $((partsize * secsize / 1024))k
       ;;
-    "FAT"|"fat")
+    "fat")
       mkfs_fat=$(findprog mkfs.vfat)
-      "$mkfs_fat" -v --offset "$partstart" "$imgfile" \
+      "$mkfs_fat" --offset "$partstart" "$imgfile" \
                   $((partsize * secsize / 1024))
       ;;
   esac
@@ -205,3 +211,57 @@ if [ "$imgtype" = fd ]; then
   setsymaddr "$bootelf" nheads 2 "$imgfile" $((partstart * secsize))
   setsymaddr "$bootelf" nsecs 18 "$imgfile" $((partstart * secsize))
 fi
+
+case "$parttype" in
+  "fat")
+    imgfilemtools="$imgfile@@$((partstart * secsize))"
+    dpath=""
+    echo "$ldrpath" |
+      tr '/' '\n' |
+      while read -r d; do
+        if [ -n "$d" ]; then
+          dpath="$dpath/$d"
+          mmd -i "$imgfilemtools" "::$dpath"
+        fi
+      done
+
+    mcopy -i "$imgfilemtools" "$ldrbin" "::$ldrpath/"
+    ;;
+  "ext2")
+    if [ "$partstart" -gt 0 ]; then
+      imgfile_orig="$imgfile"
+      imgfile=$(mktemp)
+      dd if="$imgfile_orig" of="$imgfile" bs="$secsize" skip="$partstart" \
+         count="$partsize" conv=sparse status=none
+    fi
+
+    e2mkdir "$imgfile:$ldrpath"
+    e2cp "$ldrbin" "$imgfile:$ldrpath/"
+
+    if [ "$partstart" -gt 0 ]; then
+      dd if="$imgfile" of="$imgfile_orig" bs="$secsize" seek="$partstart" \
+         conv=sparse,notrunc status=none
+      rm "$imgfile"
+      imgfile="$imgfile_orig"
+    fi
+    ;;
+esac
+
+fieldsep='[: \t]+'
+prog='{
+        if ($3 == "'"${ldrpath#/}/$(basename $ldrbin)"'") {
+          print $2
+        }
+      }'
+
+inode=$(fls -Fpr -f "$parttype" -i raw -o "$partstart" -b "$secsize" \
+            "$imgfile" |
+          awk -F "$fieldsep"  -- "$prog"
+     )
+if [ -z "$inode" ]; then
+  die "inode not found."
+fi
+echo "$inode"  ###
+istat -f "$parttype" -i raw -o "$partstart" -b "$secsize" "$imgfile" "$inode"
+
+false  ###

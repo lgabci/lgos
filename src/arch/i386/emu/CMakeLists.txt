@@ -15,7 +15,8 @@ add_custom_command(
   OUTPUT ${img_hd_ext2}
   COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/mkimg.sh"
   ${img_hd_ext2} Ext2 $<TARGET_FILE:mbr.elf> $<TARGET_FILE:ext2.elf>
-  DEPENDS mkimg.sh mbr.elf ext2.elf
+  $<TARGET_PROPERTY:loader_bin,file>
+  DEPENDS mkimg.sh mbr.elf ext2.elf loader_bin
   COMMENT "Creating HD Ext2 image file ..."
 )
 
@@ -23,7 +24,8 @@ add_custom_command(
   OUTPUT ${img_hd_fat}
   COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/mkimg.sh"
   ${img_hd_fat} FAT $<TARGET_FILE:mbr.elf> $<TARGET_FILE:fat.elf>
-  DEPENDS mkimg.sh mbr.elf fat.elf
+  $<TARGET_PROPERTY:loader_bin,file>
+  DEPENDS mkimg.sh mbr.elf fat.elf loader_bin
   COMMENT "Creating HD FAT image file ..."
 )
 
@@ -31,7 +33,8 @@ add_custom_command(
   OUTPUT ${img_fd_ext2}
   COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/mkimg.sh"
   ${img_fd_ext2} Ext2 '' $<TARGET_FILE:ext2.elf>
-  DEPENDS mkimg.sh ext2.elf
+  $<TARGET_PROPERTY:loader_bin,file>
+  DEPENDS mkimg.sh ext2.elf loader_bin
   COMMENT "Creating FD Ext2 image file ..."
 )
 
@@ -39,7 +42,8 @@ add_custom_command(
   OUTPUT ${img_fd_fat}
   COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/mkimg.sh"
   ${img_fd_fat} FAT '' $<TARGET_FILE:fat.elf>
-  DEPENDS mkimg.sh fat.elf
+  $<TARGET_PROPERTY:loader_bin,file>
+  DEPENDS mkimg.sh fat.elf loader_bin
   COMMENT "Creating FD FAT image file ..."
 )
 
